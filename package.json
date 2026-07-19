@@ -1,0 +1,28 @@
+{
+  "name": "insta-clone",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Insta Clone — full-stack social media platform",
+  "workspaces": [
+    "apps/backend",
+    "apps/mobile",
+    "packages/*"
+  ],
+  "scripts": {
+    "backend:dev": "yarn workspace @insta-clone/backend dev",
+    "backend:build": "yarn workspace @insta-clone/backend build",
+    "backend:test": "yarn workspace @insta-clone/backend test",
+    "mobile:start": "yarn workspace @insta-clone/mobile start",
+    "mobile:android": "yarn workspace @insta-clone/mobile android",
+    "mobile:ios": "yarn workspace @insta-clone/mobile ios",
+    "db:migrate": "yarn workspace @insta-clone/backend prisma:migrate",
+    "db:generate": "yarn workspace @insta-clone/backend prisma:generate",
+    "docker:up": "docker-compose up -d",
+    "docker:down": "docker-compose down"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.5",
+    "prettier": "^3.3.2",
+    "eslint": "^9.5.0"
+  }
+}

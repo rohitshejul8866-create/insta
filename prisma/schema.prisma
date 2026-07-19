@@ -1,0 +1,598 @@
+// ============================================================
+// Insta Clone — Prisma Schema (PostgreSQL)
+// Full schema covering all feature modules
+// ============================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────
+// ENUMS
+// ─────────────────────────────────────────────
+
+enum MediaType {
+  IMAGE
+  VIDEO
+}
+
+enum PostVisibility {
+  PUBLIC
+  FOLLOWERS_ONLY
+  PRIVATE
+}
+
+enum ReelStatus {
+  DRAFT
+  TRIAL
+  PUBLISHED
+  ARCHIVED
+}
+
+enum StoryType {
+  STANDARD
+  INSTANT
+}
+
+enum MessageStatus {
+  SENT
+  DELIVERED
+  READ
+  SCHEDULED
+}
+
+enum SubscriptionTier {
+  FREE
+  PLUS
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  CANCELLED
+  PAST_DUE
+  TRIALING
+}
+
+enum NotificationType {
+  LIKE
+  COMMENT
+  FOLLOW
+  MENTION
+  REEL_TRIAL_RESULT
+  SCREENSHOT
+  STORY_COMMENT
+  MESSAGE
+  SYSTEM
+}
+
+enum GameType {
+  CHESS
+  WORDLE_DUEL
+  TRIVIA
+  TIC_TAC_TOE
+}
+
+// ─────────────────────────────────────────────
+// USER & AUTH
+// ─────────────────────────────────────────────
+
+model User {
+  id           String  @id @default(cuid())
+  username     String  @unique @db.VarChar(30)
+  email        String  @unique
+  phone        String? @unique
+  passwordHash String?
+  displayName  String  @db.VarChar(60)
+  bio          String? @db.VarChar(300)
+  avatarUrl    String?
+  websiteUrl   String?
+  isVerified   Boolean @default(false)
+  isPrivate    Boolean @default(false)
+  isDeactivated Boolean @default(false)
+
+  subscriptionTier   SubscriptionTier    @default(FREE)
+  subscriptionStatus SubscriptionStatus?
+  stripeCustomerId   String?
+  stripeSubId        String?
+
+  preferredTopics String[] @default([])
+  blockedKeywords String[] @default([])
+
+  locationEnabled Boolean  @default(false)
+  lastLatitude    Float?
+  lastLongitude   Float?
+  lastLocationAt  DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  oauthAccounts       OAuthAccount[]
+  posts               Post[]
+  reels               Reel[]
+  stories             Story[]
+  comments            Comment[]
+  likes               Like[]
+  bookmarks           Bookmark[]
+  sentMessages        Message[]                @relation("SentMessages")
+  conversations       ConversationParticipant[]
+  followers           Follow[]                 @relation("Following")
+  following           Follow[]                 @relation("Followers")
+  blockedUsers        Block[]                  @relation("Blocker")
+  blockedBy           Block[]                  @relation("Blocked")
+  notifications       Notification[]
+  profileGridItems    ProfileGridItem[]
+  analyticsEvents     AnalyticsEvent[]
+  gameParticipants    GameParticipant[]
+  pinnedConversations PinnedConversation[]
+
+  @@index([username])
+  @@index([email])
+}
+
+model OAuthAccount {
+  id           String  @id @default(cuid())
+  userId       String
+  provider     String
+  providerId   String
+  accessToken  String?
+  refreshToken String?
+  user         User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerId])
+}
+
+model Follow {
+  id          String   @id @default(cuid())
+  followerId  String
+  followingId String
+  createdAt   DateTime @default(now())
+  follower    User     @relation("Followers", fields: [followerId], references: [id], onDelete: Cascade)
+  following   User     @relation("Following", fields: [followingId], references: [id], onDelete: Cascade)
+
+  @@unique([followerId, followingId])
+  @@index([followingId])
+}
+
+model Block {
+  id        String   @id @default(cuid())
+  blockerId String
+  blockedId String
+  createdAt DateTime @default(now())
+  blocker   User     @relation("Blocker", fields: [blockerId], references: [id], onDelete: Cascade)
+  blocked   User     @relation("Blocked", fields: [blockedId], references: [id], onDelete: Cascade)
+
+  @@unique([blockerId, blockedId])
+}
+
+// ─────────────────────────────────────────────
+// POSTS (Carousel — up to 20 slides)
+// ─────────────────────────────────────────────
+
+model Post {
+  id           String         @id @default(cuid())
+  authorId     String
+  caption      String?        @db.Text
+  visibility   PostVisibility @default(PUBLIC)
+  hashtags     String[]       @default([])
+  topics       String[]       @default([])
+  locationName String?
+  latitude     Float?
+  longitude    Float?
+  hashtagCount Int            @default(0)
+  viewCount    Int            @default(0)
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  author    User              @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  slides    PostSlide[]
+  comments  Comment[]
+  likes     Like[]
+  bookmarks Bookmark[]
+  gridItems ProfileGridItem[]
+
+  @@index([authorId])
+  @@index([createdAt(sort: Desc)])
+  @@index([topics])
+}
+
+model PostSlide {
+  id           String    @id @default(cuid())
+  postId       String
+  position     Int
+  mediaType    MediaType
+  mediaUrl     String
+  thumbnailUrl String?
+  caption      String?   @db.VarChar(500)
+  altText      String?
+  width        Int?
+  height       Int?
+  duration     Float?
+  createdAt    DateTime  @default(now())
+
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, position])
+  @@index([postId])
+}
+
+// ─────────────────────────────────────────────
+// REELS
+// ─────────────────────────────────────────────
+
+model Reel {
+  id             String         @id @default(cuid())
+  authorId       String
+  title          String?        @db.VarChar(150)
+  caption        String?        @db.Text
+  hashtags       String[]       @default([])
+  topics         String[]       @default([])
+  status         ReelStatus     @default(DRAFT)
+  visibility     PostVisibility @default(PUBLIC)
+
+  rawVideoUrl    String?
+  hlsUrl         String?
+  thumbnailUrl   String?
+  duration       Float?
+  width          Int?
+  height         Int?
+  fileSizeBytes  BigInt?
+
+  isTrialReel    Boolean  @default(false)
+  trialStartedAt DateTime?
+  trialEndedAt   DateTime?
+  trialViewCount Int      @default(0)
+  trialLikeCount Int      @default(0)
+  trialNotified  Boolean  @default(false)
+
+  originalLanguage   String?
+  translationJobId   String?
+  teleprompterScript String?  @db.Text
+
+  viewCount Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  author       User              @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  comments     Comment[]
+  likes        Like[]
+  bookmarks    Bookmark[]
+  translations ReelTranslation[]
+
+  @@index([authorId])
+  @@index([status])
+  @@index([createdAt(sort: Desc)])
+}
+
+model ReelTranslation {
+  id          String   @id @default(cuid())
+  reelId      String
+  language    String
+  audioUrl    String
+  subtitleUrl String?
+  lipSyncData Json?
+  createdAt   DateTime @default(now())
+
+  reel Reel @relation(fields: [reelId], references: [id], onDelete: Cascade)
+
+  @@unique([reelId, language])
+}
+
+// ─────────────────────────────────────────────
+// STORIES & INSTANTS
+// ─────────────────────────────────────────────
+
+model Story {
+  id             String    @id @default(cuid())
+  authorId       String
+  storyType      StoryType @default(STANDARD)
+  mediaType      MediaType
+  mediaUrl       String
+  thumbnailUrl   String?
+  caption        String?   @db.VarChar(300)
+
+  aiRestylePrompt String?
+  aiRestyledUrl   String?
+
+  expiresAt       DateTime
+  viewCount       Int      @default(0)
+
+  conversationId String?
+  allowScreenshot Boolean @default(false)
+
+  createdAt DateTime @default(now())
+
+  author       User           @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  views        StoryView[]
+  comments     StoryComment[]
+  conversation Conversation?  @relation(fields: [conversationId], references: [id])
+
+  @@index([authorId])
+  @@index([expiresAt])
+}
+
+model StoryView {
+  id            String   @id @default(cuid())
+  storyId       String
+  viewerId      String
+  viewedAt      DateTime @default(now())
+  didScreenshot Boolean  @default(false)
+
+  story Story @relation(fields: [storyId], references: [id], onDelete: Cascade)
+
+  @@unique([storyId, viewerId])
+}
+
+model StoryComment {
+  id        String   @id @default(cuid())
+  storyId   String
+  authorId  String
+  text      String   @db.VarChar(500)
+  createdAt DateTime @default(now())
+
+  story Story @relation(fields: [storyId], references: [id], onDelete: Cascade)
+
+  @@index([storyId])
+}
+
+// ─────────────────────────────────────────────
+// COMMENTS (posts + reels + photo comments)
+// ─────────────────────────────────────────────
+
+model Comment {
+  id        String   @id @default(cuid())
+  authorId  String
+  postId    String?
+  reelId    String?
+  parentId  String?
+
+  text      String?  @db.VarChar(1000)
+  imageUrl  String?
+
+  likeCount Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  author  User      @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  post    Post?     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  reel    Reel?     @relation(fields: [reelId], references: [id], onDelete: Cascade)
+  parent  Comment?  @relation("CommentReplies", fields: [parentId], references: [id])
+  replies Comment[] @relation("CommentReplies")
+  likes   Like[]
+
+  @@index([postId])
+  @@index([reelId])
+  @@index([parentId])
+}
+
+model Like {
+  id        String   @id @default(cuid())
+  userId    String
+  postId    String?
+  reelId    String?
+  commentId String?
+  createdAt DateTime @default(now())
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  post    Post?    @relation(fields: [postId], references: [id], onDelete: Cascade)
+  reel    Reel?    @relation(fields: [reelId], references: [id], onDelete: Cascade)
+  comment Comment? @relation(fields: [commentId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, postId])
+  @@unique([userId, reelId])
+  @@unique([userId, commentId])
+}
+
+model Bookmark {
+  id        String   @id @default(cuid())
+  userId    String
+  postId    String?
+  reelId    String?
+  createdAt DateTime @default(now())
+
+  user User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  post Post? @relation(fields: [postId], references: [id], onDelete: Cascade)
+  reel Reel? @relation(fields: [reelId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, postId])
+  @@unique([userId, reelId])
+}
+
+// ─────────────────────────────────────────────
+// MESSAGES & CONVERSATIONS
+// ─────────────────────────────────────────────
+
+model Conversation {
+  id             String   @id @default(cuid())
+  isGroup        Boolean  @default(false)
+  groupName      String?
+  groupAvatarUrl String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  participants ConversationParticipant[]
+  messages     Message[]
+  instants     Story[]
+  pinnedBy     PinnedConversation[]
+  games        InChatGame[]
+  musicShares  MusicShare[]
+}
+
+model ConversationParticipant {
+  id             String   @id @default(cuid())
+  conversationId String
+  userId         String
+  joinedAt       DateTime @default(now())
+  lastReadAt     DateTime?
+  isMuted        Boolean  @default(false)
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, userId])
+}
+
+model PinnedConversation {
+  id             String   @id @default(cuid())
+  userId         String
+  conversationId String
+  pinnedAt       DateTime @default(now())
+  sortOrder      Int      @default(0)
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, conversationId])
+}
+
+model Message {
+  id             String        @id @default(cuid())
+  conversationId String
+  senderId       String
+  text           String?       @db.Text
+  mediaUrl       String?
+  mediaType      MediaType?
+  replyToId      String?
+  status         MessageStatus @default(SENT)
+
+  isScheduled  Boolean   @default(false)
+  scheduledFor DateTime?
+  deliveredAt  DateTime?
+
+  reactions Json? @default("{}")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User         @relation("SentMessages", fields: [senderId], references: [id], onDelete: Cascade)
+  replyTo      Message?     @relation("MessageReplies", fields: [replyToId], references: [id])
+  replies      Message[]    @relation("MessageReplies")
+
+  @@index([conversationId, createdAt(sort: Desc)])
+  @@index([isScheduled, scheduledFor])
+}
+
+// ─────────────────────────────────────────────
+// IN-CHAT ENTERTAINMENT
+// ─────────────────────────────────────────────
+
+model InChatGame {
+  id             String   @id @default(cuid())
+  conversationId String
+  gameType       GameType
+  state          Json
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  conversation Conversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  participants GameParticipant[]
+}
+
+model GameParticipant {
+  id     String @id @default(cuid())
+  gameId String
+  userId String
+  score  Int    @default(0)
+
+  game InChatGame @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  user User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([gameId, userId])
+}
+
+model MusicShare {
+  id             String   @id @default(cuid())
+  conversationId String
+  senderId       String
+  trackTitle     String
+  artistName     String
+  albumArtUrl    String?
+  previewUrl     String
+  spotifyUrl     String?
+  appleMusicUrl  String?
+  createdAt      DateTime @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+}
+
+// ─────────────────────────────────────────────
+// PROFILE GRID REORDERING
+// ─────────────────────────────────────────────
+
+model ProfileGridItem {
+  id       String @id @default(cuid())
+  userId   String
+  postId   String
+  position Int
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, postId])
+  @@unique([userId, position])
+  @@index([userId, position])
+}
+
+// ─────────────────────────────────────────────
+// NOTIFICATIONS
+// ─────────────────────────────────────────────
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  type      NotificationType
+  actorId   String?
+  postId    String?
+  reelId    String?
+  commentId String?
+  storyId   String?
+  isRead    Boolean          @default(false)
+  metadata  Json?
+  createdAt DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@index([createdAt(sort: Desc)])
+}
+
+// ─────────────────────────────────────────────
+// ANALYTICS (Plus subscribers)
+// ─────────────────────────────────────────────
+
+model AnalyticsEvent {
+  id        String   @id @default(cuid())
+  userId    String
+  actorId   String?
+  eventType String
+  postId    String?
+  reelId    String?
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, eventType])
+  @@index([createdAt(sort: Desc)])
+}
+
+// ─────────────────────────────────────────────
+// HASHTAGS (SEO search indexing)
+// ─────────────────────────────────────────────
+
+model Hashtag {
+  id        String   @id @default(cuid())
+  tag       String   @unique
+  postCount Int      @default(0)
+  reelCount Int      @default(0)
+  createdAt DateTime @default(now())
+
+  @@index([tag])
+  @@index([postCount(sort: Desc)])
+}
